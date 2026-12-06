@@ -1,0 +1,14 @@
+{
+  "name": "期刊CRM",
+  "short_name": "期刊库",
+  "description": "期刊信息查询与筛选工具",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f6f8",
+  "theme_color": "#2563eb",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
