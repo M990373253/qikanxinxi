@@ -277,7 +277,7 @@ let longPressTimer = null;
 let isLongPress = false;
 let countdownTimer = null;
 let pendingImportRows = null;
-let currentEditingId = null; // 记录当前正在编辑的ID
+let currentEditingId = null;
 
 // --- 初始化 ---
 function init() {
@@ -297,11 +297,16 @@ function init() {
   document.getElementById("tableBody").addEventListener('contextmenu', e => e.preventDefault());
 }
 
+// --- 修改刊期范围的核心函数 ---
 function updateIssueDateLimits() {
   const now = new Date();
   const y = now.getFullYear();
   const el = document.getElementById("f_issueDate");
-  if(el) { el.min = `${y-3}-01`; el.max = `${y}-12`; }
+  if(el) { 
+    // 往前1年，往后3年
+    el.min = `${y - 1}-01`; 
+    el.max = `${y + 3}-12`; 
+  }
 }
 
 // --- 列表渲染与搜索 ---
@@ -533,7 +538,7 @@ function openForm(id = null) {
 
   if (id) {
     titleEl.textContent = "编辑期刊";
-    btnDelete.style.display = "block"; // 显示删除按钮
+    btnDelete.style.display = "block";
     
     const item = data.find(d => d.id === id);
     document.getElementById("f_id").value = item.id;
@@ -564,7 +569,7 @@ function openForm(id = null) {
     }
   } else {
     titleEl.textContent = "新增期刊";
-    btnDelete.style.display = "none"; // 隐藏删除按钮
+    btnDelete.style.display = "none";
     
     document.getElementById("f_id").value = "";
     ["f_title","f_issueDate","f_price","f_req","f_cn","f_issn","f_super","f_sponsor","f_dup","f_aigc", "f_words"].forEach(i => document.getElementById(i).value = "");
@@ -580,7 +585,7 @@ function openForm(id = null) {
   dialog.showModal();
 }
 
-// --- 新增的删除功能 ---
+// --- 删除功能 ---
 function deleteCurrentItem() {
   if(!currentEditingId) return;
   const item = data.find(d => d.id === currentEditingId);
