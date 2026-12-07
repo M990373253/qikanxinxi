@@ -56,7 +56,8 @@
   .bottom-actions button { padding: 10px 20px; font-size: 15px; font-weight: bold; border-radius: 8px; border: none; cursor: pointer; transition: 0.2s; }
   .btn-primary { background: var(--primary); color: #fff; }
   .btn-gray { background: #f1f5f9; color: #334155; }
-  .btn-primary:active, .btn-gray:active { opacity: 0.8; transform: scale(0.98); }
+  .btn-red { background: #ef4444; color: #fff; }
+  .btn-primary:active, .btn-gray:active, .btn-red:active { opacity: 0.8; transform: scale(0.98); }
 
   /* 回到顶部 */
   #backToTop { position: fixed; bottom: 90px; right: 20px; width: 44px; height: 44px; background: #fff; color: var(--primary); border-radius: 50%; display: none; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.15); cursor: pointer; z-index: 99; font-size: 20px; border: 1px solid #e2e8f0; }
@@ -176,7 +177,7 @@
     <p style="margin-top:0;">请选择导入方式：</p>
     <div style="display:flex; flex-direction:column; gap:10px;">
       <button class="btn-primary" style="padding:15px; font-size:15px;" onclick="executeImport('append')">追加导入（去重合并）</button>
-      <button class="btn-primary" style="padding:15px; font-size:15px; background:#e11d48;" onclick="executeImport('overwrite')">覆盖导入（清空后同步）</button>
+      <button class="btn-red" style="padding:15px; font-size:15px;" onclick="executeImport('overwrite')">覆盖导入（清空后同步）</button>
     </div>
     <p style="color:#94a3b8; font-size:13px; margin-bottom:0;">建议跨设备同步时使用“覆盖导入”。</p>
   </div>
@@ -204,7 +205,6 @@
       </div>
     </div>
     
-    <!-- 起发版面 + 字符数 + 单位 -->
     <div class="form-row">
       <div class="form-group" style="flex: 2;">
         <label>起发版面 & 字符数</label>
@@ -262,6 +262,7 @@
     <button type="button" class="btn-gray" onclick="addChannel()" style="width:100%; margin-bottom: 20px; padding:10px; border-radius:8px;">+ 添加渠道</button>
   </div>
   <div class="modal-footer">
+    <button class="btn-red" id="btnDelete" style="display:none; flex: 0.6;" onclick="deleteCurrentItem()">删除</button>
     <button class="btn-gray" onclick="document.getElementById('formDialog').close()">取消</button>
     <button class="btn-primary" onclick="saveItem()">保存</button>
   </div>
@@ -276,6 +277,7 @@ let longPressTimer = null;
 let isLongPress = false;
 let countdownTimer = null;
 let pendingImportRows = null;
+let currentEditingId = null; // 记录当前正在编辑的ID
 
 // --- 初始化 ---
 function init() {
@@ -525,10 +527,14 @@ function openForm(id = null) {
   const dialog = document.getElementById("formDialog");
   const titleEl = document.getElementById("formTitle");
   const container = document.getElementById("channelsContainer");
+  const btnDelete = document.getElementById("btnDelete");
   container.innerHTML = "";
+  currentEditingId = id;
 
   if (id) {
     titleEl.textContent = "编辑期刊";
+    btnDelete.style.display = "block"; // 显示删除按钮
+    
     const item = data.find(d => d.id === id);
     document.getElementById("f_id").value = item.id;
     document.getElementById("f_title").value = item.title || "";
@@ -558,6 +564,8 @@ function openForm(id = null) {
     }
   } else {
     titleEl.textContent = "新增期刊";
+    btnDelete.style.display = "none"; // 隐藏删除按钮
+    
     document.getElementById("f_id").value = "";
     ["f_title","f_issueDate","f_price","f_req","f_cn","f_issn","f_super","f_sponsor","f_dup","f_aigc", "f_words"].forEach(i => document.getElementById(i).value = "");
     document.getElementById("f_words_unit").value = "字符";
@@ -570,6 +578,21 @@ function openForm(id = null) {
     addChannel();
   }
   dialog.showModal();
+}
+
+// --- 新增的删除功能 ---
+function deleteCurrentItem() {
+  if(!currentEditingId) return;
+  const item = data.find(d => d.id === currentEditingId);
+  if(!item) return;
+
+  if(confirm(`确定要删除《${item.title}》吗？\n删除后将无法恢复！`)) {
+    data = data.filter(d => d.id !== currentEditingId);
+    persist();
+    renderList();
+    document.getElementById("formDialog").close();
+    showToast("已成功删除");
+  }
 }
 
 function addChannel(chData = null) {
