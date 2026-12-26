@@ -271,17 +271,212 @@
 <div id="toast">已复制</div>
 
 <script>
-// --- 数据工具 ---
+// --- 基础工具 ---
 function asArray(v){ return Array.isArray(v) ? v : []; }
 function normText(v){ return String(v == null ? '' : v).replace(/\s+/g,'').trim(); }
-function fixItem(it){
+function escapeHtml(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;')
+    .replace(/'/g,'&#39;');
+}
+
+function getTodayStr(){
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth()+1).padStart(2,'0');
+  const day = String(d.getDate()).padStart(2,'0');
+  return `${y}-${m}-${day}`;
+}
+
+// --- 日期序列号修复 ---
+function normalizeDate(val, type) {
+  if (val === null || val === undefined) return "";
+  let v = val;
+  if (typeof v === 'string') {
+    v = v.trim();
+    if (!v || v === '未填' || v === '-' || v === '无' || v === 'null') return "";
+  }
+
+  const num = Number(v);
+
+  // Excel 日期序列号，如 46113.33383101852
+  if (!isNaN(num) && num > 20000 && num < 80000) {
+    const ms = Math.round((num - 25569) * 86400 * 1000);
+    const d = new Date(ms);
+    if (!isNaN(d.getTime())) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return type === 'month' ? `${y}-${m}` : `${y}-${m}-${day}`;
+    }
+  }
+
+  // 13位毫秒时间戳
+  if (!isNaN(num) && num > 1e11 && num < 2e12) {
+    const d = new Date(num);
+    if (!isNaN(d.getTime())) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return type === 'month' ? `${y}-${m}` : `${y}-${m}-${day}`;
+    }
+  }
+
+  // 10位秒时间戳
+  if (!isNaN(num) && num > 1e9 && num < 2e10) {
+    const d = new Date(num * 1000);
+    if (!isNaN(d.getTime())) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return type === 'month' ? `${y}-${m}` : `${y}-${m}-${day}`;
+    }
+  }
+
+  const str = String(v);
+
+  // 匹配 YYYY-MM 或 YYYY/MM 或 YYYY年M月
+  const mMonth = str.match(/(\d{4})[-/年.](\d{1,2})/);
+  if (mMonth) {
+    const y = mMonth[1];
+    const m = String(parseInt(mMonth[2], 10)).padStart(2, '0');
+    if (type === 'month') return `${y}-${m}`;
+    const mDate = str.match(/(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})/);
+    if (mDate) {
+      const day = String(parseInt(mDate[3], 10)).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+    return `${y}-${m}-01`;
+  }
+
+  const d = new Date(str);
+  if (!isNaN(d.getTime()) && d.getFullYear() > 1900 && d.getFullYear() < 2100) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return type === 'month' ? `${y}-${m}` : `${y}-${m}-${day}`;
+  }
+
+  return "";
+}
+
+// --- 顶层分割（忽略括号内部的分隔符） ---
+function splitTopLevel(str, seps) {
+  seps = seps || '|｜';
+  const res = [];
+  let cur = '';
+  let depth = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if ('([（【'.includes(ch)) depth++;
+    else if (')]）】'.includes(ch)) depth = Math.max(0, depth - 1);
+
+    if (depth === 0 && seps.includes(ch)) {
+      res.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur) res.push(cur);
+  return res.map(s => s.trim()).filter(Boolean);
+}
+
+// --- 渠道与联系方式解析 ---
+function parseChannels(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return [];
+
+  let parts = splitTopLevel(str, '|｜');
+  if (parts.length === 1 && !/[\(\[（【]/.test(parts[0]) && parts[0].includes('/')) {
+    parts = parts[0].split('/').map(s => s.trim()).filter(Boolean);
+  }
+
+  const map = new Map();
+
+  parts.forEach(part => {
+    let name = part;
+    let contactsStr = '';
+    const m = part.match(/^([^\(\[（【]+?)[\(\[（【](.+)[\)\]）】]$/);
+    if (m) {
+      name = m[1].trim();
+      contactsStr = m[2].trim();
+    }
+    if (!name) name = '未知渠道';
+
+    const contacts = [];
+    if (contactsStr) {
+      const cItems = splitTopLevel(contactsStr, ',，;；|｜/');
+      cItems.forEach(ci => {
+        const cm = ci.match(/^([^:：]+?)[:：](.+)$/);
+        if (cm) {
+          contacts.push({ type: cm[1].trim(), value: cm[2].trim() });
+        } else if (ci.trim()) {
+          const val = ci.trim();
+          let type = '联系';
+          if (/^\d{11}$/.test(val)) type = '电话';
+          else if (/^\d{5,12}$/.test(val)) type = 'QQ';
+          contacts.push({ type, value: val });
+        }
+      });
+    }
+
+    if (map.has(name)) {
+      const ex = map.get(name);
+      ex.contacts.push(...contacts);
+    } else {
+      map.set(name, {
+        name,
+        isPrimary: map.size === 0,
+        contacts
+      });
+    }
+  });
+
+  return Array.from(map.values());
+}
+
+// --- 表头兼容取值 ---
+function getRowValue(row, aliases) {
+  if (!row) return "";
+  const keys = Object.keys(row);
+  const cleanKey = k => String(k).replace(/^\ufeff/, '').trim();
+
+  for (const alias of aliases) {
+    for (const k of keys) {
+      if (cleanKey(k) === alias) {
+        const val = row[k];
+        if (val !== undefined && val !== null && String(val).trim() !== '') return val;
+      }
+    }
+  }
+  for (const alias of aliases) {
+    for (const k of keys) {
+      if (cleanKey(k).toLowerCase() === alias.toLowerCase()) {
+        const val = row[k];
+        if (val !== undefined && val !== null && String(val).trim() !== '') return val;
+      }
+    }
+  }
+  return "";
+}
+
+// --- 数据修复 ---
+function fixItem(it) {
   it = it || {};
-  it.title = String(it.title || '').replace(/[《》]/g,'').trim();
+  it.title = String(it.title || '').replace(/[《》]/g, '').trim();
   it.db = String(it.db || '其他').trim();
+  it.issueDate = normalizeDate(it.issueDate, 'month');
+  it.lastUpdate = normalizeDate(it.lastUpdate, 'date');
+  if (it.lastUpdate === '1970-01-01') it.lastUpdate = '';
   it.channels = asArray(it.channels)
     .filter(ch => ch && typeof ch === 'object')
     .map(ch => ({
       ...ch,
+      name: ch.name || '未知渠道',
       contacts: asArray(ch.contacts)
     }));
   return it;
@@ -301,6 +496,10 @@ let countdownTimer = null;
 let pendingImportRows = null;
 let currentEditingId = null;
 
+function persist() {
+  localStorage.setItem("journal_crm_v3", JSON.stringify(data));
+}
+
 // --- 初始化 ---
 function init() {
   const kwInput = document.getElementById("kw");
@@ -314,18 +513,19 @@ function init() {
     document.getElementById("backToTop").style.display = container.scrollTop > 200 ? "flex" : "none";
   });
 
+  // 修复旧数据里的日期序列号并持久化
+  persist();
   renderList();
   updateIssueDateLimits();
   document.getElementById("tableBody").addEventListener('contextmenu', e => e.preventDefault());
 }
 
-// --- 修改刊期范围的核心函数 ---
+// --- 修改刊期范围 ---
 function updateIssueDateLimits() {
   const now = new Date();
   const y = now.getFullYear();
   const el = document.getElementById("f_issueDate");
   if(el) { 
-    // 往前1年，往后3年
     el.min = `${y - 1}-01`; 
     el.max = `${y + 3}-12`; 
   }
@@ -358,7 +558,7 @@ function renderList() {
     return;
   }
 
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = getTodayStr();
 
   filtered.forEach(item => {
     const tr = document.createElement("tr");
@@ -375,7 +575,7 @@ function renderList() {
     if (item.issueDate) {
       const parts = String(item.issueDate).split("-");
       if(parts.length >= 2) {
-        issueStr = `${parts[0]}年${parseInt(parts[1])}月`;
+        issueStr = `${parts[0]}年${parseInt(parts[1], 10)}月`;
       } else {
         issueStr = String(item.issueDate);
       }
@@ -397,13 +597,13 @@ function renderList() {
     }
 
     tr.innerHTML = `
-      <td><span class="cell-title" onclick="showInfo('${item.id}', event)">${item.title || '未命名'}</span></td>
-      <td><span class="tag blue">${item.db || '其他'}</span></td>
-      <td>${issueStr} ${updateHtml}</td>
-      <td><span class="tag green">${pageStr}</span></td>
-      <td class="price">${item.price ? item.price + ' 元/版' : '面议'}</td>
-      <td><div class="cell-req" onclick="showReqFull('${item.id}', event)">${item.req || '无具体要求'}</div></td>
-      <td>${primaryCh ? `<span class="cell-channel" onclick="showContacts('${item.id}', event)">${primaryCh.name || '未命名渠道'}${extraChCount}</span>` : '无'}</td>
+      <td><span class="cell-title" onclick="showInfo('${item.id}', event)">${escapeHtml(item.title || '未命名')}</span></td>
+      <td><span class="tag blue">${escapeHtml(item.db || '其他')}</span></td>
+      <td>${escapeHtml(issueStr)} ${updateHtml}</td>
+      <td><span class="tag green">${escapeHtml(pageStr)}</span></td>
+      <td class="price">${item.price ? escapeHtml(item.price) + ' 元/版' : '面议'}</td>
+      <td><div class="cell-req" onclick="showReqFull('${item.id}', event)">${escapeHtml(item.req || '无具体要求')}</div></td>
+      <td>${primaryCh ? `<span class="cell-channel" onclick="showContacts('${item.id}', event)">${escapeHtml(primaryCh.name || '未知渠道')}${extraChCount}</span>` : '无'}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -453,7 +653,7 @@ function showReqFull(id, event) {
   document.getElementById("reqDialog").showModal();
 }
 
-// --- 二级信息展示 (10秒) ---
+// --- 二级信息展示 ---
 function showInfo(id, event) {
   if(isLongPress) { isLongPress = false; return; }
   event.stopPropagation();
@@ -468,14 +668,14 @@ function showInfo(id, event) {
   let intervalStr = item.intervalType === '其他' ? (item.intervalCustom || '其他') : (item.intervalType || '-');
 
   body.innerHTML = `
-    <div class="info2-row"><span class="info2-label">国内刊号</span><span class="info2-val">${item.cn || '-'}</span></div>
-    <div class="info2-row"><span class="info2-label">国际刊号</span><span class="info2-val">${item.issn || '-'}</span></div>
-    <div class="info2-row"><span class="info2-label">主管单位</span><span class="info2-val">${item.supervisor || '-'}</span></div>
-    <div class="info2-row"><span class="info2-label">主办单位</span><span class="info2-val">${item.sponsor || '-'}</span></div>
-    <div class="info2-row"><span class="info2-label">出版周期</span><span class="info2-val">${item.cycle || '-'}</span></div>
-    <div class="info2-row"><span class="info2-label">查重要求</span><span class="info2-val">普通: ${dup} / AIGC: ${aigc}</span></div>
-    <div class="info2-row"><span class="info2-label">有无三要素</span><span class="info2-val">${three}</span></div>
-    <div class="info2-row"><span class="info2-label">出刊间隔</span><span class="info2-val">${intervalStr}</span></div>
+    <div class="info2-row"><span class="info2-label">国内刊号</span><span class="info2-val">${escapeHtml(item.cn || '-')}</span></div>
+    <div class="info2-row"><span class="info2-label">国际刊号</span><span class="info2-val">${escapeHtml(item.issn || '-')}</span></div>
+    <div class="info2-row"><span class="info2-label">主管单位</span><span class="info2-val">${escapeHtml(item.supervisor || '-')}</span></div>
+    <div class="info2-row"><span class="info2-label">主办单位</span><span class="info2-val">${escapeHtml(item.sponsor || '-')}</span></div>
+    <div class="info2-row"><span class="info2-label">出版周期</span><span class="info2-val">${escapeHtml(item.cycle || '-')}</span></div>
+    <div class="info2-row"><span class="info2-label">查重要求</span><span class="info2-val">普通: ${escapeHtml(dup)} / AIGC: ${escapeHtml(aigc)}</span></div>
+    <div class="info2-row"><span class="info2-label">有无三要素</span><span class="info2-val">${escapeHtml(three)}</span></div>
+    <div class="info2-row"><span class="info2-label">出刊间隔</span><span class="info2-val">${escapeHtml(intervalStr)}</span></div>
   `;
   
   document.getElementById("infoTitle").textContent = item.title;
@@ -515,14 +715,14 @@ function showContacts(id, event) {
   channels.forEach((ch) => {
     const chDiv = document.createElement("div");
     chDiv.style.marginBottom = "20px";
-    chDiv.innerHTML = `<h4 style="margin:0 0 10px; font-size:16px; color:#1e293b; border-left:3px solid #2563eb; padding-left:8px;">${ch.name || '未命名渠道'} ${ch.isPrimary ? '<span style="font-size:12px;color:#fff;background:#f59e0b;padding:2px 6px;border-radius:4px;margin-left:5px;">主渠道</span>' : ''}</h4>`;
+    chDiv.innerHTML = `<h4 style="margin:0 0 10px; font-size:16px; color:#1e293b; border-left:3px solid #2563eb; padding-left:8px;">${escapeHtml(ch.name || '未命名渠道')} ${ch.isPrimary ? '<span style="font-size:12px;color:#fff;background:#f59e0b;padding:2px 6px;border-radius:4px;margin-left:5px;">主渠道</span>' : ''}</h4>`;
     
     const contacts = asArray(ch.contacts);
     if(contacts.length > 0) {
       contacts.forEach(c => {
         const btn = document.createElement("div");
         btn.style.cssText = "display:flex; justify-content:space-between; padding:12px; border-bottom:1px solid #f1f5f9; background:#f8fafc; cursor:pointer; border-radius:6px; margin-bottom:8px;";
-        btn.innerHTML = `<span style="color:#64748b; font-size:14px;">${c.type || ''}</span><span style="color:#2563eb; font-weight:bold; font-size:15px;">${c.value || ''}</span>`;
+        btn.innerHTML = `<span style="color:#64748b; font-size:14px;">${escapeHtml(c.type || '')}</span><span style="color:#2563eb; font-weight:bold; font-size:15px;">${escapeHtml(c.value || '')}</span>`;
         btn.onclick = () => copyText(c.value);
         chDiv.appendChild(btn);
       });
@@ -613,7 +813,7 @@ function openForm(id = null) {
   dialog.showModal();
 }
 
-// --- 删除功能 ---
+// --- 删除 ---
 function deleteCurrentItem() {
   if(!currentEditingId) return;
   const item = data.find(d => d.id === currentEditingId);
@@ -639,8 +839,12 @@ function addChannel(chData = null) {
   contacts.forEach(c => {
     contactsHtml += `
       <div class="contact-row">
-        <select class="c-type"><option ${c.type==='微信'?'selected':''}>微信</option><option ${c.type==='QQ'?'selected':''}>QQ</option><option ${c.type==='电话'?'selected':''}>电话</option></select>
-        <input class="c-val" value="${c.value || ''}" placeholder="号码/账号">
+        <select class="c-type">
+          <option ${c.type==='微信'?'selected':''}>微信</option>
+          <option ${c.type==='QQ'?'selected':''}>QQ</option>
+          <option ${c.type==='电话'?'selected':''}>电话</option>
+        </select>
+        <input class="c-val" value="${escapeHtml(c.value || '')}" placeholder="号码/账号">
         <button type="button" onclick="this.parentElement.remove()">×</button>
       </div>
     `;
@@ -648,7 +852,7 @@ function addChannel(chData = null) {
 
   div.innerHTML = `
     <div style="display:flex; justify-content:space-between; margin-bottom:10px;">
-      <input class="ch-name" placeholder="渠道姓名" style="flex:1; margin-right:10px; padding:8px; border:1px solid #cbd5e1; border-radius:6px;" value="${chData ? chData.name : ''}">
+      <input class="ch-name" placeholder="渠道姓名" style="flex:1; margin-right:10px; padding:8px; border:1px solid #cbd5e1; border-radius:6px;" value="${escapeHtml(chData ? chData.name : '')}">
       <label style="display:flex; align-items:center; font-size:13px; white-space:nowrap; color:#334155; cursor:pointer;">
         <input type="radio" name="primaryCh" value="${chIndex}" ${chData && chData.isPrimary ? 'checked' : (chIndex === 0 && !chData ? 'checked' : '')} style="width:auto; margin-right:6px;">设为主渠道
       </label>
@@ -702,13 +906,13 @@ function saveItem() {
   const newItem = {
     id, title,
     db: document.getElementById("f_db").value,
-    issueDate: document.getElementById("f_issueDate").value,
+    issueDate: normalizeDate(document.getElementById("f_issueDate").value, 'month'),
     pages: document.getElementById("f_pages").value,
     words: document.getElementById("f_words").value.trim(),
     words_unit: document.getElementById("f_words_unit").value,
     price: document.getElementById("f_price").value,
     req: document.getElementById("f_req").value.trim(),
-    lastUpdate: new Date().toISOString().split("T")[0],
+    lastUpdate: getTodayStr(),
     cn: document.getElementById("f_cn").value.trim(),
     issn: document.getElementById("f_issn").value.trim(),
     supervisor: document.getElementById("f_super").value.trim(),
@@ -738,26 +942,36 @@ function formatDate(isoStr) {
   return `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日`;
 }
 
-// --- 导入导出 ---
-function persist() {
-  localStorage.setItem("journal_crm_v3", JSON.stringify(data));
-}
-
+// --- 导出 CSV ---
 async function exportCSV() {
   const flatData = data.map(d => {
-    const contacts = asArray(d.channels)
-      .flatMap(c => asArray(c.contacts).map(ct => `${c.name || ''}(${ct.type || ''}:${ct.value || ''})`))
-      .join(" | ");
+    const channelStr = asArray(d.channels).map(c => {
+      const name = c.name || '未知渠道';
+      const cts = asArray(c.contacts)
+        .filter(ct => ct && ct.value)
+        .map(ct => `${ct.type || '联系'}:${ct.value}`);
+      return cts.length ? `${name}(${cts.join(',')})` : name;
+    }).join(" | ");
 
     return {
-      "刊名": d.title, "收录网站": d.db, "刊期": d.issueDate, 
-      "起发版面": d.pages, 
-      "字符数": d.words ? `${d.words}${d.words_unit || '字符'}` : "", 
+      "刊名": d.title,
+      "收录网站": d.db,
+      "刊期": d.issueDate,
+      "起发版面": d.pages,
+      "字符数": d.words ? `${d.words}${d.words_unit || '字符'}` : "",
       "版面单价": d.price,
-      "收稿要求": d.req, "国内刊号": d.cn, "国际刊号": d.issn, "主管单位": d.supervisor,
-      "主办单位": d.sponsor, "出版周期": d.cycle, "查重(普通)": d.dup, "查重(AIGC)": d.aigc,
-      "有无三要素": d.three, "出刊间隔": d.intervalType === '其他' ? d.intervalCustom : d.intervalType,
-      "渠道及联系方式": contacts, "最后更新": d.lastUpdate
+      "收稿要求": d.req,
+      "国内刊号": d.cn,
+      "国际刊号": d.issn,
+      "主管单位": d.supervisor,
+      "主办单位": d.sponsor,
+      "出版周期": d.cycle,
+      "查重(普通)": d.dup,
+      "查重(AIGC)": d.aigc,
+      "有无三要素": d.three,
+      "出刊间隔": d.intervalType === '其他' ? d.intervalCustom : d.intervalType,
+      "渠道及联系方式": channelStr,
+      "最后更新": d.lastUpdate
     };
   });
   const ws = XLSX.utils.json_to_sheet(flatData);
@@ -792,6 +1006,7 @@ async function exportCSV() {
   }
 }
 
+// --- 导入 CSV ---
 function handleFileSelect(e) {
   const file = e.target.files[0];
   if (!file) return;
@@ -817,26 +1032,23 @@ function executeImport(mode) {
 
   let count = 0;
   pendingImportRows.forEach(r => {
-    const title = String(r["刊名"] || r["刊名 "] || "").replace(/[《》]/g, "").trim();
+    const rawTitle = getRowValue(r, ["刊名", "期刊名称", "期刊名", "title"]);
+    const title = String(rawTitle || "").replace(/[《》]/g, "").trim();
     if(!title) return;
 
+    const rawCn = getRowValue(r, ["国内刊号", "刊号", "CN", "cn"]);
+    const rawIssn = getRowValue(r, ["国际刊号", "ISSN", "issn"]);
+
     if(mode === 'append') {
-      const exists = data.some(d => d.title === title && (d.cn === r["国内刊号"] || d.cn === r["刊号"] || !r["国内刊号"]));
+      const exists = data.some(d => d.title === title && (d.cn === rawCn || !rawCn));
       if(exists) return;
     }
 
-    const dbRaw = r["收录网站"] || r["检索"] || "其他";
-    const channelRaw = r["渠道及联系方式"] || r["渠道"] || "";
-    const channels = String(channelRaw)
-      .split(/[|/]/)
-      .map(s => s.trim())
-      .filter(Boolean)
-      .map((part, i) => {
-        const name = part.split('(')[0].trim() || part;
-        return { name, isPrimary: i === 0, contacts: [] };
-      });
+    const dbRaw = getRowValue(r, ["收录网站", "检索", "数据库", "收录", "db"]) || "其他";
+    const channelRaw = getRowValue(r, ["渠道及联系方式", "渠道", "联系方式", "渠道信息"]);
+    const channels = parseChannels(channelRaw);
 
-    let wordsStr = String(r["字符数"] || "").trim();
+    const wordsStr = String(getRowValue(r, ["字符数", "字数", "起发字符", "words"]) || "").trim();
     let wordsNum = "";
     let wordsUnit = "字符";
     if(wordsStr) {
@@ -849,35 +1061,38 @@ function executeImport(mode) {
       }
     }
 
-    data.push({
+    const rawIssue = getRowValue(r, ["刊期", "刊期(年月)", "出刊时间", "时间"]);
+    const rawLastUpdate = getRowValue(r, ["最后更新", "更新时间", "更新", "lastUpdate"]);
+
+    data.push(fixItem({
       id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
       title: title,
       db: normText(dbRaw) || "其他",
-      issueDate: r["刊期"] || "",
-      pages: r["起发版面"] || r["版面"] || "1",
+      issueDate: normalizeDate(rawIssue, 'month'),
+      pages: getRowValue(r, ["起发版面", "版面", "起发版", "pages"]) || "1",
       words: wordsNum,
       words_unit: wordsUnit,
-      price: r["版面单价"] || r["成本价"] || "",
-      req: r["收稿要求"] || r["收稿方向"] || "",
-      lastUpdate: r["最后更新"] || new Date().toISOString().split("T")[0],
-      cn: r["国内刊号"] || r["刊号"] || "",
-      issn: r["国际刊号"] || "",
-      supervisor: r["主管单位"] || r["主管主办"] || "",
-      sponsor: r["主办单位"] || "",
-      cycle: r["出版周期"] || r["周期"] || "月刊",
-      intervalType: r["出刊间隔"] || "当月",
+      price: getRowValue(r, ["版面单价", "成本价", "单价", "价格", "price"]),
+      req: getRowValue(r, ["收稿要求", "收稿方向", "要求", "req"]),
+      lastUpdate: normalizeDate(rawLastUpdate, 'date') || getTodayStr(),
+      cn: String(rawCn || "").trim(),
+      issn: String(rawIssn || "").trim(),
+      supervisor: String(getRowValue(r, ["主管单位", "主管主办", "主管", "supervisor"]) || "").trim(),
+      sponsor: String(getRowValue(r, ["主办单位", "主办", "sponsor"]) || "").trim(),
+      cycle: getRowValue(r, ["出版周期", "周期", "cycle"]) || "月刊",
+      intervalType: getRowValue(r, ["出刊间隔", "间隔", "intervalType"]) || "当月",
       intervalCustom: "",
-      dup: r["查重(普通)"] || r["查重"] || "",
-      aigc: r["查重(AIGC)"] || "",
-      three: r["有无三要素"] || "有",
+      dup: String(getRowValue(r, ["查重(普通)", "查重", "普通查重", "dup"]) || "").trim(),
+      aigc: String(getRowValue(r, ["查重(AIGC)", "AIGC查重", "aigc"]) || "").trim(),
+      three: getRowValue(r, ["有无三要素", "三要素", "three"]) || "有",
       channels: channels.length ? channels : [{ name: "未知渠道", isPrimary: true, contacts: [] }]
-    });
+    }));
     count++;
   });
 
   persist();
 
-  // 导入完成后清空搜索和筛选，避免列表看起来为空
+  // 导入完成后重置筛选，避免列表看起来为空
   document.getElementById("kw").value = "";
   document.getElementById("db").value = "";
   document.getElementById("clearKw").style.display = "none";
