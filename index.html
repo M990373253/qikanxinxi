@@ -271,8 +271,30 @@
 <div id="toast">已复制</div>
 
 <script>
+// --- 数据工具 ---
+function asArray(v){ return Array.isArray(v) ? v : []; }
+function normText(v){ return String(v == null ? '' : v).replace(/\s+/g,'').trim(); }
+function fixItem(it){
+  it = it || {};
+  it.title = String(it.title || '').replace(/[《》]/g,'').trim();
+  it.db = String(it.db || '其他').trim();
+  it.channels = asArray(it.channels)
+    .filter(ch => ch && typeof ch === 'object')
+    .map(ch => ({
+      ...ch,
+      contacts: asArray(ch.contacts)
+    }));
+  return it;
+}
+
 // --- 核心数据与状态 ---
-let data = JSON.parse(localStorage.getItem("journal_crm_v3") || "[]");
+let data = [];
+try {
+  data = asArray(JSON.parse(localStorage.getItem("journal_crm_v3") || "[]")).map(fixItem);
+} catch(e) {
+  data = [];
+}
+
 let longPressTimer = null;
 let isLongPress = false;
 let countdownTimer = null;
@@ -317,19 +339,17 @@ function renderList() {
   tbody.innerHTML = "";
 
   let filtered = data.filter(item => {
-    const matchKw = !kw || 
-      (item.title||"").toLowerCase().includes(kw) || 
-      (item.req||"").toLowerCase().includes(kw) ||
-      (item.supervisor||"").toLowerCase().includes(kw) ||
-      (item.sponsor||"").toLowerCase().includes(kw) ||
-      (item.cn||"").toLowerCase().includes(kw);
-    const matchDb = !db || item.db === db;
+    const dbText = normText(item.db);
+    const matchKw = !kw || [
+      item.title, item.req, item.supervisor, item.sponsor, item.cn, item.issn
+    ].some(v => String(v || '').toLowerCase().includes(kw));
+    const matchDb = !db || dbText === db || dbText.includes(db);
     return matchKw && matchDb;
   });
 
   filtered.sort((a, b) => {
-    const dateA = a.lastUpdate ? new Date(a.lastUpdate).getTime() : 0;
-    const dateB = b.lastUpdate ? new Date(b.lastUpdate).getTime() : 0;
+    const dateA = new Date(a.lastUpdate || 0).getTime() || 0;
+    const dateB = new Date(b.lastUpdate || 0).getTime() || 0;
     return dateB - dateA;
   });
 
@@ -353,8 +373,12 @@ function renderList() {
 
     let issueStr = "未填";
     if (item.issueDate) {
-      const parts = item.issueDate.split("-");
-      issueStr = `${parts[0]}年${parseInt(parts[1])}月`;
+      const parts = String(item.issueDate).split("-");
+      if(parts.length >= 2) {
+        issueStr = `${parts[0]}年${parseInt(parts[1])}月`;
+      } else {
+        issueStr = String(item.issueDate);
+      }
     }
     
     let updateHtml = "";
@@ -363,8 +387,9 @@ function renderList() {
       updateHtml = `<span class="cell-update ${isToday ? 'today' : ''}">更新: ${formatDate(item.lastUpdate)}</span>`;
     }
     
-    let primaryCh = item.channels && item.channels.find(c => c.isPrimary) || (item.channels && item.channels[0]);
-    let extraChCount = (item.channels && item.channels.length > 1) ? ` +${item.channels.length - 1}` : "";
+    const channels = asArray(item.channels);
+    let primaryCh = channels.find(c => c && c.isPrimary) || channels[0] || null;
+    let extraChCount = channels.length > 1 ? ` +${channels.length - 1}` : "";
     
     let pageStr = `${item.pages || 1} 版`;
     if(item.words) {
@@ -378,7 +403,7 @@ function renderList() {
       <td><span class="tag green">${pageStr}</span></td>
       <td class="price">${item.price ? item.price + ' 元/版' : '面议'}</td>
       <td><div class="cell-req" onclick="showReqFull('${item.id}', event)">${item.req || '无具体要求'}</div></td>
-      <td>${primaryCh ? `<span class="cell-channel" onclick="showContacts('${item.id}', event)">${primaryCh.name}${extraChCount}</span>` : '无'}</td>
+      <td>${primaryCh ? `<span class="cell-channel" onclick="showContacts('${item.id}', event)">${primaryCh.name || '未命名渠道'}${extraChCount}</span>` : '无'}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -481,21 +506,23 @@ function showContacts(id, event) {
   event.stopPropagation();
   
   const item = data.find(d => d.id === id);
-  if(!item || !item.channels || item.channels.length === 0) return;
+  const channels = asArray(item && item.channels);
+  if(!item || channels.length === 0) return;
 
   const body = document.getElementById("contactBody");
   body.innerHTML = "";
 
-  item.channels.forEach((ch) => {
+  channels.forEach((ch) => {
     const chDiv = document.createElement("div");
     chDiv.style.marginBottom = "20px";
-    chDiv.innerHTML = `<h4 style="margin:0 0 10px; font-size:16px; color:#1e293b; border-left:3px solid #2563eb; padding-left:8px;">${ch.name} ${ch.isPrimary ? '<span style="font-size:12px;color:#fff;background:#f59e0b;padding:2px 6px;border-radius:4px;margin-left:5px;">主渠道</span>' : ''}</h4>`;
+    chDiv.innerHTML = `<h4 style="margin:0 0 10px; font-size:16px; color:#1e293b; border-left:3px solid #2563eb; padding-left:8px;">${ch.name || '未命名渠道'} ${ch.isPrimary ? '<span style="font-size:12px;color:#fff;background:#f59e0b;padding:2px 6px;border-radius:4px;margin-left:5px;">主渠道</span>' : ''}</h4>`;
     
-    if(ch.contacts && ch.contacts.length > 0) {
-      ch.contacts.forEach(c => {
+    const contacts = asArray(ch.contacts);
+    if(contacts.length > 0) {
+      contacts.forEach(c => {
         const btn = document.createElement("div");
         btn.style.cssText = "display:flex; justify-content:space-between; padding:12px; border-bottom:1px solid #f1f5f9; background:#f8fafc; cursor:pointer; border-radius:6px; margin-bottom:8px;";
-        btn.innerHTML = `<span style="color:#64748b; font-size:14px;">${c.type}</span><span style="color:#2563eb; font-weight:bold; font-size:15px;">${c.value}</span>`;
+        btn.innerHTML = `<span style="color:#64748b; font-size:14px;">${c.type || ''}</span><span style="color:#2563eb; font-weight:bold; font-size:15px;">${c.value || ''}</span>`;
         btn.onclick = () => copyText(c.value);
         chDiv.appendChild(btn);
       });
@@ -562,8 +589,9 @@ function openForm(id = null) {
     document.getElementById("f_three").value = item.three || "有";
     document.getElementById("f_intervalCustom").style.display = item.intervalType === '其他' ? 'block' : 'none';
     
-    if(item.channels && item.channels.length) {
-      item.channels.forEach(ch => addChannel(ch));
+    const channels = asArray(item.channels);
+    if(channels.length) {
+      channels.forEach(ch => addChannel(ch));
     } else {
       addChannel();
     }
@@ -606,7 +634,7 @@ function addChannel(chData = null) {
   const div = document.createElement("div");
   div.className = "channel-card";
   let contactsHtml = "";
-  const contacts = chData && chData.contacts ? chData.contacts : [];
+  const contacts = asArray(chData && chData.contacts);
   
   contacts.forEach(c => {
     contactsHtml += `
@@ -706,6 +734,7 @@ function saveItem() {
 function formatDate(isoStr) {
   if(!isoStr) return "";
   const d = new Date(isoStr);
+  if(isNaN(d.getTime())) return String(isoStr);
   return `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日`;
 }
 
@@ -716,7 +745,10 @@ function persist() {
 
 async function exportCSV() {
   const flatData = data.map(d => {
-    const contacts = d.channels.flatMap(c => c.contacts.map(ct => `${c.name}(${ct.type}:${ct.value})`)).join(" | ");
+    const contacts = asArray(d.channels)
+      .flatMap(c => asArray(c.contacts).map(ct => `${c.name || ''}(${ct.type || ''}:${ct.value || ''})`))
+      .join(" | ");
+
     return {
       "刊名": d.title, "收录网站": d.db, "刊期": d.issueDate, 
       "起发版面": d.pages, 
@@ -793,13 +825,16 @@ function executeImport(mode) {
       if(exists) return;
     }
 
-    const channels = [];
-    if(r["渠道"]) {
-      const chNames = String(r["渠道"]).split("/");
-      chNames.forEach((name, i) => {
-        if(name.trim()) channels.push({ name: name.trim(), isPrimary: i===0, contacts: [] });
+    const dbRaw = r["收录网站"] || r["检索"] || "其他";
+    const channelRaw = r["渠道及联系方式"] || r["渠道"] || "";
+    const channels = String(channelRaw)
+      .split(/[|/]/)
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map((part, i) => {
+        const name = part.split('(')[0].trim() || part;
+        return { name, isPrimary: i === 0, contacts: [] };
       });
-    }
 
     let wordsStr = String(r["字符数"] || "").trim();
     let wordsNum = "";
@@ -817,7 +852,7 @@ function executeImport(mode) {
     data.push({
       id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
       title: title,
-      db: r["收录网站"] || r["检索"] || "其他",
+      db: normText(dbRaw) || "其他",
       issueDate: r["刊期"] || "",
       pages: r["起发版面"] || r["版面"] || "1",
       words: wordsNum,
@@ -841,6 +876,12 @@ function executeImport(mode) {
   });
 
   persist();
+
+  // 导入完成后清空搜索和筛选，避免列表看起来为空
+  document.getElementById("kw").value = "";
+  document.getElementById("db").value = "";
+  document.getElementById("clearKw").style.display = "none";
+
   renderList();
   pendingImportRows = null;
   alert(mode === 'overwrite' ? `覆盖完成，已载入 ${count} 条数据` : `追加成功，新增 ${count} 条数据`);
